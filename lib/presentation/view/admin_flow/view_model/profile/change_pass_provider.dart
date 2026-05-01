@@ -1,0 +1,209 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:hmlegends/core/constant/api_endpoint.dart';
+import 'package:hmlegends/core/services/api_service.dart';
+import 'package:hmlegends/core/services/token_storage.dart';
+import 'package:hmlegends/data/model/response_model.dart';
+import 'package:hmlegends/presentation/view/admin_flow/admin_model/admin_checkme_model.dart';
+import 'package:http/http.dart' as http;
+import 'package:logger/logger.dart';
+
+class ChangePasswordProvider with ChangeNotifier {
+  ChangePasswordProvider() {
+    adminCheckMe();
+  }
+
+  /// ------------------- ApiService -------------------------------------------
+  final _apiService = ApiService();
+
+  final TokenStorage _tokenStorage = TokenStorage();
+  bool _isNewPasswordVisible = false;
+  bool _isConfirmPasswordVisible = false;
+
+  /// ------------------ TextEditingController ---------------------------------
+  final currentPasswordController = TextEditingController();
+  final newPasswordController = TextEditingController();
+  final confirmPasswordController = TextEditingController();
+
+  bool get isNewPasswordVisible => _isNewPasswordVisible;
+
+  bool get isConfirmPasswordVisible => _isConfirmPasswordVisible;
+
+  /// ------------------ Toggle Password Visibility ----------------------------
+  void toggleNewPasswordVisibility(bool value) {
+    _isNewPasswordVisible = value;
+    notifyListeners();
+  }
+
+  void toggleConfirmPasswordVisibility(bool value) {
+    _isConfirmPasswordVisible = value;
+    notifyListeners();
+  }
+
+  /// ------------------------ Loading State -----------------------------------
+  // bool _isLoading = false;
+  //
+  // bool get isLoading => _isLoading;
+  //
+  // void _setLoading(bool value) {
+  //   _isLoading = value;
+  //   notifyListeners();
+  // }
+
+  /// ------------------------ Dispose Controllers -----------------------------
+  @override
+  void dispose() {
+    currentPasswordController.dispose();
+    newPasswordController.dispose();
+    confirmPasswordController.dispose();
+    super.dispose();
+  }
+
+  /// ---------------------- AdminInfoModel ------------------------------------
+  AdminInfoModel? _adminInfoModel;
+
+  AdminInfoModel? get adminInfoModel => _adminInfoModel;
+
+  final logger = Logger();
+
+  final bool _isLoading = false;
+
+  bool get isLoading => _isLoading;
+
+  /// ---------------------- Admin Check Me ------------------------------------
+  Future<ResponseModel> adminCheckMe() async {
+    try {
+      final token = await _tokenStorage.getToken();
+
+      // Check if token exists before making the request
+      if (token == null || token.isEmpty) {
+        logger.w("Admin Check Me: No token found");
+        return ResponseModel(
+          success: false,
+          message: 'No authentication token found',
+        );
+      }
+
+      final response = await _apiService.get(ApiEndpoints.adminCheckMe);
+
+      if (response['success'] == true) {
+        _adminInfoModel = AdminInfoModel.fromJson(response);
+        notifyListeners();
+        return ResponseModel(
+          success: true,
+          message: response['message'] ?? 'Admin info fetched successfully',
+        );
+      } else {
+        logger.e("Admin Check Me Error: $response");
+        notifyListeners();
+        return ResponseModel(
+          success: false,
+          message: response['message'] ?? 'Failed to fetch admin info',
+        );
+      }
+    } catch (error) {
+      logger.e("Admin Check Me Error: $error");
+      notifyListeners();
+      return ResponseModel(success: false, message: '$error');
+    }
+  }
+
+  /// -------------- Profile for Admin change password -------------------------
+  Future<bool> changePassword({
+    required String oldPassword,
+    required String newPassword,
+  }) async {
+    try {
+      final url = Uri.parse(ApiEndpoints.changePassword);
+      final token = await _tokenStorage.getToken();
+      final response = await http.post(
+        url,
+        headers: {
+          "Authorization": "Bearer $token",
+          "Accept": "application/json",
+        },
+        body: {"old_password": oldPassword, "new_password": newPassword},
+      );
+      logger.i("Change Password URL: $url");
+      logger.i("Change Password Status Code: ${response.statusCode}");
+      logger.i("Change Password Response: ${response.body}");
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        notifyListeners();
+        logger.i("Password changed successfully.");
+        return true;
+      } else {
+        logger.e("Change Password Error: ${response.statusCode}");
+        notifyListeners();
+        return false;
+      }
+    } catch (e) {
+      logger.e("Change Password Error: $e");
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// ---------------------- Update Admin Profile -----------------------------
+  Future<bool> updateAdminProfile({
+    required String firstName,
+    required String lastName,
+    required String occupation,
+    required String dateOfBirth,
+    required String phoneNumber,
+    required String city,
+    required String address,
+    File? image,
+  }) async {
+    try {
+      final url = Uri.parse(ApiEndpoints.adminProfileUpdate);
+      final token = await _tokenStorage.getToken();
+
+      var request = http.MultipartRequest("PATCH", url);
+      request.headers['Authorization'] = "Bearer $token";
+      request.headers['Accept'] = "application/json";
+
+      // Add form fields
+      request.fields['first_name'] = firstName;
+      request.fields['last_name'] = lastName;
+      request.fields['occupation'] = occupation;
+      request.fields['date_of_birth'] = dateOfBirth;
+      request.fields['phone_number'] = phoneNumber;
+      request.fields['city'] = city;
+      request.fields['address'] = address;
+
+      // Add image file if provided
+      if (image != null) {
+        request.files.add(
+          await http.MultipartFile.fromPath('image', image.path),
+        );
+      } else {
+        logger.d("No image provided for upload.");
+      }
+
+      // Send request
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+
+      // Decode response
+      final decodeData = jsonDecode(response.body);
+
+      logger.i("STATUS: ${response.statusCode}");
+      logger.i("RESPONSE: $decodeData");
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        logger.i("Profile updated successfully.");
+        notifyListeners();
+        return true;
+      } else {
+        logger.e("Profile update failed.");
+        notifyListeners();
+        return false;
+      }
+    } catch (error) {
+      logger.e("Admin Profile Update Error: $error");
+      notifyListeners();
+      return false;
+    }
+  }
+}
